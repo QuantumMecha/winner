@@ -98,6 +98,7 @@ canvas {
   text-align: center;
 }
 .card h2 { font-size: 26px; font-weight: 600; margin: 14px 0 8px; }
+.card .subtitle { font-size: 13px; letter-spacing: .08em; font-style: italic; margin: -2px 0 12px; }
 .card p { margin: 0 0 6px; line-height: 1.55; font-size: 15px; color: var(--ink2); }
 
 .howto {

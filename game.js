@@ -1,5 +1,5 @@
 'use strict';
-/* 盆栽 Bonsai from Memory — an ink-brush memory puzzle.
+/* 記憶の木 The Remembered Tree — an ink-brush bonsai memory puzzle.
    A target tree is shown as an outline for ten seconds, then the player
    grows, twists (wires), mists and prunes their own tree to match it. */
 

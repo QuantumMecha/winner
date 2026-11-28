@@ -1,4 +1,6 @@
-# WINNER · 盆栽 Bonsai from Memory
+# 記憶の木 · The Remembered Tree
+
+*Kioku no Ki*: “the tree of memory”. (Project folder: WINNER.)
 
 An ink-and-brush memory puzzle. A bonsai's outline is shown while a stick of incense burns (10 seconds), then fades. Grow the same tree from memory.
 
