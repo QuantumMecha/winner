@@ -42,7 +42,7 @@ const GRADES = [
 const HINTS = {
   grow: '<b>伸 Grow</b>: press on any branch and hold. The shoot reaches toward your brush and slows as it gets longer. Sap rises, so shoots near the top grow faster. Shoots grow toward the light and can’t point downward.',
   wire: '<b>曲 Twist</b>: press on a branch, then draw circles around that spot to wind copper wire. Clockwise bends it clockwise. Thick branches need more turns. Branches wrapped in copper in the outline were bent down this way.',
-  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it. Leaves need sun: in shade they barely grow. Leaf clouds cast long shadows away from the sun; with this tool each cloud is marked 日 (sun) or 陰 (shade).',
+  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it. Leaves need sun: in shade they barely grow. Leaf clouds cast long shadows away from the sun; with this tool each cloud is marked 日 (sun), 陰 (shade) or 曇 (a sky cloud is covering the sun).',
   cut: '<b>切 Prune</b>: slash across a branch to cut it there, or across a leaf cloud to remove it.',
 };
 
@@ -767,9 +767,84 @@ function drawCastShadows(x, tree, lay) {
   }
   x.save();
   x.setTransform(1, 0, 0, 1, 0, 0);
-  x.globalAlpha = 0.2;
+  x.globalAlpha = 0.2 * (skyLight() - 0.15) / 0.85;
   x.drawImage(shadowCv, 0, 0);
   x.restore();
+}
+
+/* ---------- sky clouds ----------
+   Ink-wash clouds drift across the sky. When one crosses the sun the
+   whole tree falls into shade and leaves grow slowly until it passes. */
+
+function newSkyCloud(onscreen) {
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const w = 150 + Math.random() * 110, h = 50 + Math.random() * 20;
+  const speed = 14 + Math.random() * 14;
+  let x0 = onscreen ? 120 + Math.random() * 560 : (dir > 0 ? -w : W + w);
+  let y = 90 + Math.random() * 220;
+  if (!onscreen && G.state === 'grow' && Math.random() < 0.65) {
+    // aim at where the sun will be when this cloud reaches it
+    const now = sunPos(), t = Math.abs(now.x - x0) / speed;
+    const s = clamp(sunProgress() + (G.timerOn ? t / G.timeLimit : 0), 0, 1);
+    y = sunPos(s).y + (Math.random() - 0.5) * 50;
+  }
+  return { x: x0, y, w, h, vx: dir * speed, seed: randSeed() };
+}
+
+function updateSky(dt) {
+  if (G.state === 'result') return;
+  for (const c of G.clouds) c.x += c.vx * dt;
+  G.clouds = G.clouds.filter(c => c.x > -c.w * 1.2 && c.x < W + c.w * 1.2);
+  G.cloudTimer -= dt;
+  if (G.cloudTimer <= 0 && G.clouds.length < 3) {
+    G.clouds.push(newSkyCloud(false));
+    G.cloudTimer = 7 + Math.random() * 8;
+  }
+  const sky = skyLight();
+  if (G.state === 'grow' && sky < 0.5 && !G.overcast) {
+    G.overcast = true;
+    toast('曇 A cloud covers the sun. Leaves grow slowly until it passes.', 3);
+  } else if (sky > 0.8) G.overcast = false;
+}
+
+// 1 = clear sun, down to 0.15 when a cloud sits right over it.
+function skyLight(sun = sunPos()) {
+  let cover = 0;
+  for (const c of G.clouds) {
+    const d = Math.hypot((sun.x - c.x) / (c.w / 2 + SUN.r * 0.4), (sun.y - c.y) / (c.h / 2 + SUN.r * 0.4));
+    cover = Math.max(cover, clamp((1.1 - d) / 0.45, 0, 1));
+  }
+  return 1 - 0.85 * cover;
+}
+
+function drawSkyClouds(x) {
+  for (const c of G.clouds) {
+    const r = mulberry32(c.seed), puffs = 6;
+    x.fillStyle = 'rgba(220,214,202,0.96)';
+    x.beginPath(); x.ellipse(c.x, c.y, c.w * 0.44, c.h * 0.62, 0, 0, TAU); x.fill();
+    for (let k = 0; k < puffs; k++) {
+      const u = (k / (puffs - 1) - 0.5) * c.w * 0.8;
+      const pr = c.h * (0.55 + 0.5 * r()) * (1 - Math.abs(u) / c.w);
+      const py = c.y - pr * 0.35 + (r() - 0.5) * 6;
+      const g = x.createRadialGradient(c.x + u, py, 0, c.x + u, py, pr * 1.6);
+      g.addColorStop(0, 'rgba(222,216,204,0.95)'); g.addColorStop(0.6, 'rgba(206,202,194,0.75)'); g.addColorStop(1, 'rgba(206,202,194,0)');
+      x.fillStyle = g; dot(x, c.x + u, py, pr * 1.6);
+    }
+    // grey underside wash and a dry ink line along the base
+    const g = x.createLinearGradient(0, c.y - c.h * 0.2, 0, c.y + c.h * 0.6);
+    g.addColorStop(0, 'rgba(120,124,132,0)'); g.addColorStop(1, 'rgba(120,124,132,0.32)');
+    x.fillStyle = g;
+    x.beginPath(); x.ellipse(c.x, c.y + c.h * 0.15, c.w * 0.52, c.h * 0.45, 0, 0, TAU); x.fill();
+    x.strokeStyle = 'rgba(42,38,34,0.32)'; x.lineWidth = 1.2; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(c.x - c.w * 0.5, c.y + c.h * 0.42);
+    x.quadraticCurveTo(c.x, c.y + c.h * 0.55, c.x + c.w * 0.48, c.y + c.h * 0.4); x.stroke();
+    // a curl or two on top, like a painted auspicious cloud
+    for (let k = 0; k < 2; k++) {
+      const cx = c.x + (k ? 0.18 : -0.2) * c.w, cy = c.y - c.h * 0.35, rr = c.h * (0.32 + 0.1 * k);
+      x.beginPath(); x.arc(cx, cy, rr, Math.PI * 1.05, Math.PI * 1.95); x.stroke();
+    }
+    x.lineCap = 'butt';
+  }
 }
 
 function drawShade(x, tree, lay, marks) {
@@ -782,12 +857,12 @@ function drawShade(x, tree, lay, marks) {
       x.fill();
     }
     if (marks) {
-      const lit = light >= 0.5, my = c.y - pd.ry * 1.2 - 12;
-      x.fillStyle = lit ? 'rgba(232,223,202,0.85)' : 'rgba(60,66,78,0.85)';
+      const cloudy = light >= 0.5 && skyLight() < 0.5, lit = light >= 0.5 && !cloudy, my = c.y - pd.ry * 1.2 - 12;
+      x.fillStyle = lit ? 'rgba(232,223,202,0.85)' : cloudy ? 'rgba(150,152,158,0.9)' : 'rgba(60,66,78,0.85)';
       dot(x, c.x, my, 10);
       x.fillStyle = lit ? '#9a6a35' : C.paper;
       x.font = `600 12px ${SERIF}`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(lit ? '日' : '陰', c.x, my + 0.5);
+      x.fillText(lit ? '日' : cloudy ? '曇' : '陰', c.x, my + 0.5);
     }
   }
 }
@@ -800,7 +875,8 @@ function drawSunRay(x, lay, p, skip) {
   x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(end.x, end.y); x.stroke(); x.setLineDash([]);
   x.fillStyle = lit ? '#9a6a35' : C.ink; x.globalAlpha = 0.85;
   x.font = `13px ${SERIF}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-  const label = lit ? '日 sunlit · full speed' : `陰 shade · ${Math.round(1 / SHADE_GROWTH)}× slower`;
+  const label = !lit ? `陰 shade · ${Math.round(1 / SHADE_GROWTH)}× slower`
+    : skyLight(sun) < 0.5 ? '曇 cloud over the sun · slow' : '日 sunlit · full speed';
   x.strokeStyle = 'rgba(232,223,202,0.9)'; x.lineWidth = 4; x.lineJoin = 'round';
   x.strokeText(label, p.x + 14, p.y + 18);
   x.fillText(label, p.x + 14, p.y + 18);
@@ -913,6 +989,7 @@ const G = {
   undo: [], snapshot: null, action: null,
   pointer: { x: -99, y: -99, down: false, inside: false },
   parts: [], trail: [], wires: new Map(), toast: null, time: 0,
+  clouds: [], cloudTimer: 4, overcast: false,
 };
 
 function toast(text, dur = 2.4) { G.toast = { text, t: dur, dur }; }
@@ -932,6 +1009,7 @@ function newRound(sameTarget) {
   G.outlineRed = makeOutline(G.target, C.seal);
   G.player = seedling();
   G.undo = []; G.action = null; G.parts = []; G.trail = []; G.wires.clear();
+  G.clouds = [newSkyCloud(true)]; G.cloudTimer = 6 + Math.random() * 6; G.overcast = false;
   G.peeks = 1; G.peekPenalty = 0; G.peekT = 0; G.memoT = 0; G.result = null;
   // random time limit, scaled to how much there is to grow
   const base = 30 + 8 * G.target.nodes.length + 6 * G.target.pads.length;
@@ -1077,9 +1155,9 @@ function moveAction(p) {
     if (d < 2) return;
     a.lastX = p.x; a.lastY = p.y;
     const pd = a.pad, ux = vx / d, uy = vy / d;
-    a.light = padLight(G.player, layout(G.player), pd);
+    a.light = padLight(G.player, layout(G.player), pd) * skyLight();
     const sunG = SHADE_GROWTH + (1 - SHADE_GROWTH) * a.light; // leaves barely grow in shade
-    if (a.light < 0.4 && !a.shadeWarned) {
+    if (a.light < 0.4 && skyLight() > 0.5 && !a.shadeWarned) {
       a.shadeWarned = true;
       toast('In shade: leaves grow slowly. Grow lower clouds first, or wait for the sun to move.', 3.5);
     }
@@ -1370,6 +1448,7 @@ function update(dt) {
       }
     }
   }
+  updateSky(dt);
   updateParts(dt);
 }
 
@@ -1378,6 +1457,7 @@ function render() {
   x.setTransform(view.k, 0, 0, view.k, 0, 0);
   x.drawImage(paper, 0, 0, W, H);
   drawSun(x);
+  drawSkyClouds(x);
   drawPot(x);
 
   if (G.state === 'title') {
@@ -1392,6 +1472,8 @@ function render() {
     drawCastShadows(x, G.player, lay);
     drawShade(x, G.player, lay, G.tool === 'mist');
   }
+  const dim = 1 - skyLight();
+  if (dim > 0.01) { x.fillStyle = `rgba(70,76,90,${0.2 * dim})`; x.fillRect(0, 0, W, H); }
 
   if (G.state === 'memorise') {
     const alpha = G.memoT < MEMO_TIME ? 1 : 1 - (G.memoT - MEMO_TIME) / FADE_TIME;
@@ -1426,6 +1508,7 @@ function resize() {
   canvas.width = Math.round(W * k * dpr);
   canvas.height = Math.round(H * k * dpr);
   view.k = k * dpr; view.css = k;
+  render(); // resizing clears the canvas; redraw now rather than next frame
 }
 window.addEventListener('resize', resize);
 new ResizeObserver(resize).observe($('#stage'));
