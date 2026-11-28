@@ -88,18 +88,18 @@ canvas {
 
 .card {
   pointer-events: auto;
-  background: rgba(232, 223, 202, .95);
-  border: 1px solid rgba(42, 38, 34, .25);
+  background: var(--paper);
+  border: 1px solid rgba(42, 38, 34, .35);
   padding: 26px 32px 28px;
   max-width: 470px;
   margin: 16px;
-  box-shadow: 0 12px 40px rgba(40, 30, 20, .3);
+  box-shadow: 0 14px 50px rgba(40, 30, 20, .45);
   border-radius: 4px;
   text-align: center;
 }
 .card h2 { font-size: 26px; font-weight: 600; margin: 14px 0 8px; }
 .card .subtitle { font-size: 13px; letter-spacing: .08em; font-style: italic; margin: -2px 0 12px; }
-.card p { margin: 0 0 6px; line-height: 1.55; font-size: 15px; color: var(--ink2); }
+.card p { margin: 0 0 6px; line-height: 1.55; font-size: 15px; color: #4a423a; }
 
 .howto {
   list-style: none;
