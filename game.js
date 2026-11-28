@@ -11,6 +11,8 @@ const MEMO_TIME = 10;
 const FADE_TIME = 1.4;
 const PEEK_TIME = 2.5;
 const PEEK_COST = 10;
+const LIGHT_SIN = 0.1;   // shoots can't aim lower than this below level
+const WIRED_SIN = 0.16;  // branches pointing lower than this must have been wired
 const TAU = Math.PI * 2;
 const SERIF = '"Noto Serif JP", "Yu Mincho", "Hiragino Mincho ProN", serif';
 
@@ -38,8 +40,8 @@ const GRADES = [
 ];
 
 const HINTS = {
-  grow: '<b>伸 Grow</b>: press on any branch and hold. The shoot reaches toward your brush and slows as it gets longer. Sap rises, so shoots near the top grow faster.',
-  wire: '<b>曲 Twist</b>: press on a branch, then draw circles around that spot to wind copper wire. Clockwise bends it clockwise. Thick branches need more turns.',
+  grow: '<b>伸 Grow</b>: press on any branch and hold. The shoot reaches toward your brush and slows as it gets longer. Sap rises, so shoots near the top grow faster. Shoots grow toward the light and can’t point downward.',
+  wire: '<b>曲 Twist</b>: press on a branch, then draw circles around that spot to wind copper wire. Clockwise bends it clockwise. Thick branches need more turns. Branches wrapped in copper in the outline were bent down this way.',
   mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it.',
   cut: '<b>切 Prune</b>: slash across a branch to cut it there, or across a leaf cloud to remove it.',
 };
@@ -120,6 +122,8 @@ function normalAt(i, t) {
   return { x: -dy / d, y: dx / d };
 }
 const widthAt = (i, t) => lerp(i.w0, i.w1, t);
+// A branch aimed below level can't have grown that way; it was bent with wire.
+const needsWire = i => i.n.parent != null && i.n.len > 4 && Math.sin(i.abs) > WIRED_SIN;
 
 // Work out where every branch sits and how thick it is.
 function layout(tree) {
@@ -252,9 +256,17 @@ function buildTarget(style, level, r) {
     const seg = clamp(Math.floor(u), 0, nt - 1);
     const t = clamp(u - seg, 0.15, 0.92);
     const pi = lay.m.get(trunk[seg].id);
-    let rel = s * (1.05 + 0.45 * r());
-    if (Math.sin(pi.abs + rel) > 0.35) rel = -rel; // don't point steeply down
-    const L = (style === 'bunjin' ? 80 : 155 - 75 * hf) * (0.8 + 0.35 * r());
+    // low branches sometimes droop below level, which only wiring can do
+    const droop = style !== 'bunjin' && ((b === 0 && (level === 1 || r() < 0.6)) || (b === 1 && level >= 3 && r() < 0.35));
+    let rel;
+    if (droop) {
+      const dip = 0.24 + 0.28 * r();
+      rel = wrapAng((s < 0 ? Math.PI - dip : dip) - pi.abs);
+    } else {
+      rel = s * (1.05 + 0.45 * r());
+      if (Math.sin(pi.abs + rel) > LIGHT_SIN) rel = -rel;
+    }
+    const L = (style === 'bunjin' ? 80 : 155 - 75 * hf) * (0.8 + 0.35 * r()) * (droop ? 0.8 : 1);
     branches.push({ node: addNode(T, trunk[seg].id, t, rel, L, seed()), L });
     s = -s;
   }
@@ -379,6 +391,8 @@ function makeOutline(tree, color) {
   x.globalCompositeOperation = 'source-over';
   x.globalAlpha = 0.08;
   drawShape(x, tree, lay);
+  x.globalAlpha = 1;
+  for (const i of lay.arr) if (needsWire(i)) drawWire(x, i, 1, 1, 2.2);
   return cv;
 }
 
@@ -546,10 +560,10 @@ function drawTree(x, tree, lay) {
   }
 }
 
-function drawWire(x, i, cov, alpha) {
+function drawWire(x, i, cov, alpha, lw = 1.4) {
   if (i.n.len < 4 || cov <= 0) return;
   const step = Math.max(0.03, 7 / i.n.len);
-  x.strokeStyle = C.copper; x.lineWidth = 1.4; x.globalAlpha = alpha;
+  x.strokeStyle = C.copper; x.lineWidth = lw; x.globalAlpha = alpha;
   for (let t = 0.02; t < cov; t += step) {
     const t2 = Math.min(1, t + step * 0.6);
     const a = bez(i, t), b = bez(i, t2), na = normalAt(i, t), nb = normalAt(i, t2);
@@ -591,6 +605,71 @@ function drawIncense(x, prog, time) {
   x.fillStyle = C.ink; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.font = `600 40px ${SERIF}`; x.fillText(KANJI_NUM[left], bx, by + 52);
   x.font = `13px ${SERIF}`; x.globalAlpha = 0.6; x.fillText(`${left}s`, bx, by + 82); x.globalAlpha = 1;
+}
+
+// Spiral incense coil: burns from the outside in while the grow timer runs.
+function drawCoilTimer(x, time) {
+  const cx = 722, cy = 78, R = 30, turns = 3.2, burnt = 1 - G.timeLeft / G.timeLimit;
+  const pt = s => {
+    const a = s * turns * TAU - Math.PI / 2, r = R * (1 - 0.82 * s);
+    return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+  };
+  const path = (s0, s1) => {
+    x.beginPath();
+    const N = Math.max(2, Math.ceil((s1 - s0) * 160));
+    for (let k = 0; k <= N; k++) {
+      const p = pt(lerp(s0, s1, k / N));
+      if (k) x.lineTo(p.x, p.y); else x.moveTo(p.x, p.y);
+    }
+  };
+  x.lineCap = 'round';
+  x.strokeStyle = 'rgba(42,38,34,0.16)'; x.lineWidth = 2; x.setLineDash([1.5, 4]);
+  path(0, burnt); x.stroke(); x.setLineDash([]);
+  x.strokeStyle = '#6e5c45'; x.lineWidth = 3.4;
+  path(burnt, 1); x.stroke();
+  x.lineCap = 'butt';
+  x.fillStyle = C.ink; dot(x, cx, cy, 2.5);
+
+  const e = pt(burnt), low = G.timeLeft < 10;
+  if (G.timerOn) {
+    x.strokeStyle = 'rgba(110,100,90,0.2)'; x.lineWidth = 1.2;
+    x.beginPath();
+    for (let s = 0; s < 22; s++) {
+      const xx = e.x + Math.sin(s * 0.35 + time * 1.6) * s * 0.4, yy = e.y - s * 5;
+      if (s) x.lineTo(xx, yy); else x.moveTo(xx, yy);
+    }
+    x.stroke();
+    const glow = low ? 13 + Math.sin(time * 10) * 4 : 10;
+    const g = x.createRadialGradient(e.x, e.y, 0, e.x, e.y, glow);
+    g.addColorStop(0, 'rgba(196,103,63,0.7)'); g.addColorStop(1, 'rgba(196,103,63,0)');
+    x.fillStyle = g; dot(x, e.x, e.y, glow);
+    x.fillStyle = '#c4673f'; dot(x, e.x, e.y, 2.6);
+  }
+
+  const secs = Math.ceil(G.timeLeft);
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = low && G.timerOn ? C.seal : C.ink;
+  x.font = `600 15px ${SERIF}`;
+  x.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, cx, cy + R + 16);
+  if (!G.timerOn) {
+    x.font = `11px ${SERIF}`; x.globalAlpha = 0.6;
+    x.fillText('lights at your', cx, cy + R + 33);
+    x.fillText('first stroke', cx, cy + R + 46);
+    x.globalAlpha = 1;
+  }
+}
+
+function drawWireLegend(x) {
+  x.save();
+  x.translate(30, 718);
+  x.strokeStyle = C.ink; x.lineWidth = 5; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(0, 0); x.lineTo(34, 0); x.stroke();
+  x.strokeStyle = C.copper; x.lineWidth = 1.4; x.lineCap = 'butt';
+  for (let k = 0; k < 5; k++) { x.beginPath(); x.moveTo(3 + k * 6.5, -4); x.lineTo(7 + k * 6.5, 4); x.stroke(); }
+  x.fillStyle = C.ink; x.font = `13px ${SERIF}`; x.textAlign = 'left'; x.textBaseline = 'middle';
+  x.fillText('Copper wire means the branch', 46, -8);
+  x.fillText('was bent down with 曲 Twist', 46, 9);
+  x.restore();
 }
 
 /* ---------- paper background ---------- */
@@ -696,6 +775,7 @@ const G = {
   target: null, style: '', outlineInk: null, outlineRed: null,
   player: seedling(), demo: genTarget(3).tree,
   memoT: 0, peeks: 1, peekPenalty: 0, peekT: 0, resultT: 0, result: null,
+  timeLimit: 60, timeLeft: 60, timerOn: false, timedOut: false, warned: false,
   undo: [], snapshot: null, action: null,
   pointer: { x: -99, y: -99, down: false, inside: false },
   parts: [], trail: [], wires: new Map(), toast: null, time: 0,
@@ -719,6 +799,10 @@ function newRound(sameTarget) {
   G.player = seedling();
   G.undo = []; G.action = null; G.parts = []; G.trail = []; G.wires.clear();
   G.peeks = 1; G.peekPenalty = 0; G.peekT = 0; G.memoT = 0; G.result = null;
+  // random time limit, scaled to how much there is to grow
+  const base = 30 + 8 * G.target.nodes.length + 6 * G.target.pads.length;
+  G.timeLimit = Math.round(base * (0.75 + 0.5 * Math.random()) / 5) * 5;
+  G.timeLeft = G.timeLimit; G.timerOn = false; G.timedOut = false; G.warned = false;
   G.state = 'memorise';
   $('#overlay').hidden = true;
   $('#readyBtn').hidden = false;
@@ -727,7 +811,7 @@ function newRound(sameTarget) {
   $('#side').classList.add('locked');
   $('#levelLabel').textContent = `Tree ${G.level}`;
   $('#status').textContent = 'Memorise the shape before the incense burns out.';
-  $('#hint').innerHTML = 'Look closely: the trunk’s lean, where each branch leaves it, and the size of every leaf cloud.';
+  $('#hint').innerHTML = 'Look closely: the trunk’s lean, where each branch leaves it, the size of every leaf cloud, and which branches are wrapped in <b>copper wire</b> (those were bent down with Twist).';
   updateButtons();
 }
 
@@ -777,10 +861,12 @@ function present() {
   $('#woodPct').textContent = Math.round(s.wood * 100) + '%';
   $('#leafPct').textContent = Math.round(s.leaf * 100) + '%';
   $('#peekPct').textContent = G.peekPenalty ? `−${G.peekPenalty}` : 'none';
+  const used = Math.round(G.timeLimit - G.timeLeft), fmt = t => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  $('#timePct').textContent = G.timedOut ? 'burned out' : `${fmt(used)} of ${fmt(G.timeLimit)}`;
   $('#styleName').textContent = STYLE_NAMES[G.style];
   $('#toolPanel').hidden = true;
   $('#resultPanel').hidden = false;
-  $('#status').textContent = 'The red line shows the tree you memorised.';
+  $('#status').textContent = G.timedOut ? 'The incense burned out. The red line shows the tree you memorised.' : 'The red line shows the tree you memorised.';
   $('#hint').innerHTML = 'Press <b>Next tree</b> for a new shape. Later trees have more branches and trickier styles.';
 }
 
@@ -953,6 +1039,7 @@ canvas.addEventListener('pointerdown', e => {
   G.snapshot = JSON.stringify(G.player);
   startAction(p);
   if (!G.action) G.snapshot = null;
+  else if (!G.timerOn) G.timerOn = true;
 });
 canvas.addEventListener('pointermove', e => {
   const p = toLogical(e);
@@ -1036,7 +1123,7 @@ function drawGuides(x, lay) {
   if (a && a.type === 'grow') {
     const n = lay.m.get(a.id);
     if (n) {
-      x.strokeStyle = 'rgba(42,38,34,0.3)'; x.lineWidth = 1; x.setLineDash([2, 6]);
+      x.strokeStyle = a.blocked ? 'rgba(165,73,58,0.55)' : 'rgba(42,38,34,0.3)'; x.lineWidth = 1; x.setLineDash([2, 6]);
       x.beginPath(); x.moveTo(n.ex, n.ey); x.lineTo(p.x, p.y); x.stroke(); x.setLineDash([]);
       x.strokeStyle = 'rgba(165,73,58,0.6)'; x.lineWidth = 1.2;
       x.beginPath(); x.arc(p.x, p.y, 7 + Math.sin(G.time * 8) * 1.5, 0, TAU); x.stroke();
@@ -1106,6 +1193,11 @@ function update(dt) {
   }
   if (G.state === 'result') G.resultT += dt;
   G.peekT = Math.max(0, G.peekT - dt);
+  if (G.state === 'grow' && G.timerOn) {
+    G.timeLeft = Math.max(0, G.timeLeft - dt);
+    if (G.timeLeft <= 10 && !G.warned) { G.warned = true; toast('The incense is nearly gone.', 2.5); }
+    if (G.timeLeft <= 0) { G.timedOut = true; present(); }
+  }
   if (G.toast) { G.toast.t -= dt; if (G.toast.t <= 0) G.toast = null; }
 
   const a = G.action;
@@ -1118,7 +1210,15 @@ function update(dt) {
       if (f > 0) n.len = Math.min(MAXLEN, n.len + (25 + 150 * Math.pow(f, 1.6)) * sap * dt);
       const dx = G.pointer.x - i.sx, dy = G.pointer.y - i.sy;
       if (Math.hypot(dx, dy) > 12) {
-        const want = clamp(wrapAng(Math.atan2(dy, dx) - parent.abs), -2.5, 2.5);
+        let want = clamp(wrapAng(Math.atan2(dy, dx) - parent.abs), -2.5, 2.5);
+        // shoots grow toward the light: no aiming below level
+        const abs = parent.abs + want;
+        a.blocked = Math.sin(abs) > LIGHT_SIN;
+        if (a.blocked) {
+          const lim = Math.cos(abs) >= 0 ? Math.asin(LIGHT_SIN) : Math.PI - Math.asin(LIGHT_SIN);
+          want = wrapAng(lim - parent.abs);
+          if (!a.warned) { a.warned = true; toast('Shoots grow toward the light. Bend them down with 曲 Twist.', 3); }
+        }
         n.rel += wrapAng(want - n.rel) * (1 - Math.exp(-14 * dt));
       }
     }
@@ -1139,11 +1239,13 @@ function render() {
 
   const lay = layout(G.player);
   drawTree(x, G.player, lay);
+  for (const i of lay.arr) if (needsWire(i)) drawWire(x, i, 1, 0.75);
 
   if (G.state === 'memorise') {
     const alpha = G.memoT < MEMO_TIME ? 1 : 1 - (G.memoT - MEMO_TIME) / FADE_TIME;
     drawOutline(x, G.outlineInk, alpha);
     drawIncense(x, Math.min(1, G.memoT / MEMO_TIME), G.time);
+    if (layout(G.target).arr.some(needsWire)) drawWireLegend(x);
     x.globalAlpha = Math.max(0, alpha);
     x.fillStyle = C.ink; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.font = `600 22px ${SERIF}`; x.fillText('覚 · Memorise this tree', W / 2, 30);
@@ -1151,7 +1253,7 @@ function render() {
   }
   if (G.peekT > 0) drawOutline(x, G.outlineInk, Math.min(1, G.peekT / 0.4) * 0.9);
   if (G.state === 'result') drawOutline(x, G.outlineRed, Math.min(1, G.resultT / 0.8));
-  if (G.state === 'grow') drawGuides(x, lay);
+  if (G.state === 'grow') { drawGuides(x, lay); drawCoilTimer(x, G.time); }
   drawParts(x);
 
   if (G.toast) {
