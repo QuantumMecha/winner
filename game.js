@@ -42,7 +42,7 @@ const GRADES = [
 const HINTS = {
   grow: '<b>伸 Grow</b>: press on any branch and hold. The shoot reaches toward your brush and slows as it gets longer. Sap rises, so shoots near the top grow faster. Shoots grow toward the light and can’t point downward.',
   wire: '<b>曲 Twist</b>: press on a branch, then draw circles around that spot to wind copper wire. Clockwise bends it clockwise. Thick branches need more turns. Branches wrapped in copper in the outline were bent down this way.',
-  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it.',
+  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it. Leaves need sun: in shade they barely grow. The dotted line shows if the sun can reach a spot.',
   cut: '<b>切 Prune</b>: slash across a branch to cut it there, or across a leaf cloud to remove it.',
 };
 
@@ -672,6 +672,87 @@ function drawWireLegend(x) {
   x.restore();
 }
 
+/* ---------- sun and shade ----------
+   The sun crosses the sky while the incense burns. Leaf clouds only grow
+   where its light reaches; higher clouds shade the ones behind them. */
+
+const SUN = { x0: 120, x1: 680, yLow: 250, yHigh: 72, r: 44 };
+
+function sunProgress() {
+  if (G.state === 'grow' || G.state === 'result') return 1 - G.timeLeft / G.timeLimit;
+  return G.state === 'title' ? 0.72 : 0;
+}
+function sunPos(s = sunProgress()) {
+  return { x: lerp(SUN.x0, SUN.x1, s), y: SUN.yLow - (SUN.yLow - SUN.yHigh) * Math.sin(Math.PI * s) };
+}
+
+// Can sunlight reach point p? `skip` is the leaf cloud p belongs to.
+function sunReaches(tree, lay, p, skip, sun = sunPos()) {
+  for (const pd of tree.pads) {
+    if (pd === skip) continue;
+    const c = padCenter(lay, pd);
+    if (!c) continue;
+    const rx = pd.rx + pd.ry * 0.25, ry = pd.ry * 1.05;
+    const n0 = { x: (p.x - c.x) / rx, y: (p.y - c.y) / ry };
+    const n1 = { x: (sun.x - c.x) / rx, y: (sun.y - c.y) / ry };
+    if (distToSeg({ x: 0, y: 0 }, n0, n1) < 1) return false;
+  }
+  return true;
+}
+
+// Share of a leaf cloud's crown that is in sunlight, 0..1.
+function padLight(tree, lay, pd, sun = sunPos()) {
+  const c = padCenter(lay, pd);
+  if (!c) return 1;
+  let lit = 0;
+  for (const u of [-0.8, -0.4, 0, 0.4, 0.8]) {
+    if (sunReaches(tree, lay, { x: c.x + u * pd.rx, y: c.y - pd.ry * 0.5 }, pd, sun)) lit++;
+  }
+  return lit / 5;
+}
+
+function drawSun(x) {
+  const p = sunPos();
+  if (G.state === 'grow') {
+    x.strokeStyle = 'rgba(165,73,58,0.18)'; x.lineWidth = 1.2; x.setLineDash([2, 7]);
+    x.beginPath();
+    for (let k = 0; k <= 40; k++) {
+      const q = sunPos(k / 40);
+      if (k) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y);
+    }
+    x.stroke(); x.setLineDash([]);
+  }
+  const g = x.createRadialGradient(p.x, p.y, SUN.r * 0.6, p.x, p.y, SUN.r * 2.2);
+  g.addColorStop(0, 'rgba(214,150,110,0.22)'); g.addColorStop(1, 'rgba(214,150,110,0)');
+  x.fillStyle = g; dot(x, p.x, p.y, SUN.r * 2.2);
+  x.fillStyle = 'rgba(176,92,70,0.28)'; dot(x, p.x, p.y, SUN.r);
+}
+
+function drawShade(x, tree, lay) {
+  const sun = sunPos();
+  for (const pd of tree.pads) {
+    const light = padLight(tree, lay, pd, sun);
+    if (light >= 1) continue;
+    x.fillStyle = `rgba(36,40,46,${0.42 * (1 - light)})`;
+    padPath(x, padCenter(lay, pd), pd, 0);
+    x.fill();
+  }
+}
+
+function drawSunRay(x, lay, p, skip) {
+  const sun = sunPos(), lit = sunReaches(G.player, lay, p, skip, sun);
+  x.strokeStyle = lit ? 'rgba(196,130,60,0.55)' : 'rgba(42,38,34,0.3)';
+  x.lineWidth = 1.2; x.setLineDash(lit ? [6, 5] : [2, 6]);
+  x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(sun.x, sun.y); x.stroke(); x.setLineDash([]);
+  x.fillStyle = lit ? '#9a6a35' : C.ink; x.globalAlpha = 0.85;
+  x.font = `13px ${SERIF}`; x.textAlign = 'left'; x.textBaseline = 'middle';
+  const label = lit ? '日 sunlit' : '陰 shade: grows slowly';
+  x.strokeStyle = 'rgba(232,223,202,0.9)'; x.lineWidth = 4; x.lineJoin = 'round';
+  x.strokeText(label, p.x + 14, p.y + 18);
+  x.fillText(label, p.x + 14, p.y + 18);
+  x.globalAlpha = 1;
+}
+
 /* ---------- paper background ---------- */
 
 function buildPaper() {
@@ -699,8 +780,7 @@ function buildPaper() {
     x.fillStyle = `rgba(90,70,50,${r() * 0.09})`; x.fillRect(r() * W, r() * H, 0.7, 0.7);
   }
 
-  // muted sun and far mountains
-  x.fillStyle = 'rgba(176,92,70,0.26)'; dot(x, 610, 165, 56);
+  // far mountains
   const mountains = (baseY, amp, alpha, blur, ph) => {
     x.save(); x.filter = `blur(${blur}px)`;
     x.fillStyle = `rgba(60,62,58,${alpha})`;
@@ -942,11 +1022,17 @@ function moveAction(p) {
     if (d < 2) return;
     a.lastX = p.x; a.lastY = p.y;
     const pd = a.pad, ux = vx / d, uy = vy / d;
+    a.light = padLight(G.player, layout(G.player), pd);
+    const sunG = 0.08 + 0.92 * a.light; // leaves barely grow in shade
+    if (a.light < 0.4 && !a.shadeWarned) {
+      a.shadeWarned = true;
+      toast('In shade: leaves grow slowly. Grow lower clouds first, or wait for the sun to move.', 3.5);
+    }
     if (a.dir && (ux * a.dir.x + uy * a.dir.y) < -0.3 && a.run > 8) {
       // a scrub stroke just ended: horizontal strokes widen, vertical strokes fill out
       const hx = Math.abs(a.dir.x), hy = Math.abs(a.dir.y);
-      pd.rx = Math.min(95, pd.rx + (2 + 3.4 * hx) * Math.max(0.12, 1 - pd.rx / 95));
-      pd.ry = Math.min(52, pd.ry + (0.8 + 2.8 * hy) * Math.max(0.12, 1 - pd.ry / 52));
+      pd.rx = Math.min(95, pd.rx + (2 + 3.4 * hx) * Math.max(0.12, 1 - pd.rx / 95) * sunG);
+      pd.ry = Math.min(52, pd.ry + (0.8 + 2.8 * hy) * Math.max(0.12, 1 - pd.ry / 52) * sunG);
       // leaves gather where you scrub
       const lay = layout(G.player), i = lay.m.get(pd.node);
       if (i) {
@@ -957,14 +1043,14 @@ function moveAction(p) {
       }
       a.run = 0;
       a.dir = { x: ux, y: uy };
-      spawn('mist', p.x, p.y, 6);
+      spawn('mist', p.x, p.y, Math.round(2 + 5 * a.light));
     } else {
       a.dir = a.dir ? { x: a.dir.x * 0.6 + ux * 0.4, y: a.dir.y * 0.6 + uy * 0.4 } : { x: ux, y: uy };
       const l = Math.hypot(a.dir.x, a.dir.y) || 1;
       a.dir.x /= l; a.dir.y /= l;
     }
     a.run += d;
-    pd.rx = Math.min(95, pd.rx + d * 0.01);
+    pd.rx = Math.min(95, pd.rx + d * 0.01 * sunG);
     pd.ry = clamp(pd.ry, pd.rx * 0.28, pd.rx * 0.85);
     if (Math.random() < 0.5) spawn('mist', p.x, p.y, 1);
   } else if (a.type === 'cut') {
@@ -1156,14 +1242,20 @@ function drawGuides(x, lay) {
       x.beginPath(); x.arc(q.x, q.y, 9, 0, TAU); x.stroke();
     }
   } else if (!a && p.inside && G.tool === 'mist') {
+    let over = null;
     for (const pd of G.player.pads) {
       const c = padCenter(lay, pd);
       if (Math.hypot((p.x - c.x) / (pd.rx + 15), (p.y - c.y) / (pd.ry + 12)) < 1) {
         x.strokeStyle = 'rgba(165,73,58,0.45)'; x.setLineDash([3, 5]); x.lineWidth = 1;
         padPath(x, c, pd, 4); x.stroke(); x.setLineDash([]);
+        over = pd;
         break;
       }
     }
+    drawSunRay(x, lay, p, over);
+  } else if (a && a.type === 'mist') {
+    const c = padCenter(lay, a.pad);
+    if (c) drawSunRay(x, lay, { x: c.x, y: c.y - a.pad.ry * 0.5 }, a.pad);
   }
   // fading copper wire on recently bent branches
   for (const [id, w] of G.wires) {
@@ -1230,6 +1322,7 @@ function render() {
   const x = ctx;
   x.setTransform(view.k, 0, 0, view.k, 0, 0);
   x.drawImage(paper, 0, 0, W, H);
+  drawSun(x);
   drawPot(x);
 
   if (G.state === 'title') {
@@ -1240,6 +1333,7 @@ function render() {
   const lay = layout(G.player);
   drawTree(x, G.player, lay);
   for (const i of lay.arr) if (needsWire(i)) drawWire(x, i, 1, 0.75);
+  if (G.state === 'grow') drawShade(x, G.player, lay);
 
   if (G.state === 'memorise') {
     const alpha = G.memoT < MEMO_TIME ? 1 : 1 - (G.memoT - MEMO_TIME) / FADE_TIME;
