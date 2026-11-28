@@ -42,7 +42,7 @@ const GRADES = [
 const HINTS = {
   grow: '<b>伸 Grow</b>: press on any branch and hold. The shoot reaches toward your brush and slows as it gets longer. Sap rises, so shoots near the top grow faster. Shoots grow toward the light and can’t point downward.',
   wire: '<b>曲 Twist</b>: press on a branch, then draw circles around that spot to wind copper wire. Clockwise bends it clockwise. Thick branches need more turns. Branches wrapped in copper in the outline were bent down this way.',
-  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it. Leaves need sun: in shade they barely grow. The dotted line shows if the sun can reach a spot.',
+  mist: '<b>葉 Leaves</b>: scrub back and forth near a branch. Side-to-side scrubbing spreads the leaves wide; up-and-down makes them full. Scrub an existing cloud to grow it. Leaves need sun: in shade they barely grow. Leaf clouds cast long shadows away from the sun; with this tool each cloud is marked 日 (sun) or 陰 (shade).',
   cut: '<b>切 Prune</b>: slash across a branch to cut it there, or across a leaf cloud to remove it.',
 };
 
@@ -676,7 +676,8 @@ function drawWireLegend(x) {
    The sun crosses the sky while the incense burns. Leaf clouds only grow
    where its light reaches; higher clouds shade the ones behind them. */
 
-const SUN = { x0: 120, x1: 680, yLow: 250, yHigh: 72, r: 44 };
+const SUN = { x0: 95, x1: 705, yLow: 330, yHigh: 120, r: 40 };
+const SHADE_GROWTH = 0.06; // growth speed in full shade, vs 1 in full sun
 
 function sunProgress() {
   if (G.state === 'grow' || G.state === 'result') return 1 - G.timeLeft / G.timeLimit;
@@ -686,13 +687,21 @@ function sunPos(s = sunProgress()) {
   return { x: lerp(SUN.x0, SUN.x1, s), y: SUN.yLow - (SUN.yLow - SUN.yHigh) * Math.sin(Math.PI * s) };
 }
 
+// The sun is far away, so its light arrives in parallel rays from one direction.
+const SHADOW_LEN = 330;
+function lightDir(sun = sunPos()) {
+  const dx = sun.x - BASE.x, dy = sun.y - BASE.y, d = Math.hypot(dx, dy) || 1;
+  return { x: dx / d, y: dy / d }; // unit vector pointing toward the sun
+}
+
 // Can sunlight reach point p? `skip` is the leaf cloud p belongs to.
-function sunReaches(tree, lay, p, skip, sun = sunPos()) {
+function sunReaches(tree, lay, p, skip, sunArg = sunPos()) {
+  const ld = lightDir(sunArg), sun = { x: p.x + ld.x * SHADOW_LEN, y: p.y + ld.y * SHADOW_LEN };
   for (const pd of tree.pads) {
     if (pd === skip) continue;
     const c = padCenter(lay, pd);
     if (!c) continue;
-    const rx = pd.rx + pd.ry * 0.25, ry = pd.ry * 1.05;
+    const rx = shadeRx(pd), ry = shadeRy(pd);
     const n0 = { x: (p.x - c.x) / rx, y: (p.y - c.y) / ry };
     const n1 = { x: (sun.x - c.x) / rx, y: (sun.y - c.y) / ry };
     if (distToSeg({ x: 0, y: 0 }, n0, n1) < 1) return false;
@@ -728,25 +737,70 @@ function drawSun(x) {
   x.fillStyle = 'rgba(176,92,70,0.28)'; dot(x, p.x, p.y, SUN.r);
 }
 
-function drawShade(x, tree, lay) {
+// The silhouette the light test uses, as an axis-aligned ellipse.
+const shadeRx = pd => pd.rx + pd.ry * 0.25, shadeRy = pd => pd.ry * 1.05;
+
+const shadowCv = document.createElement('canvas');
+
+// Long shadows thrown away from the sun by every leaf cloud.
+function drawCastShadows(x, tree, lay) {
+  if (shadowCv.width !== canvas.width || shadowCv.height !== canvas.height) {
+    shadowCv.width = canvas.width; shadowCv.height = canvas.height;
+  }
+  const sx = shadowCv.getContext('2d'), ld = lightDir(), L = SHADOW_LEN;
+  sx.setTransform(1, 0, 0, 1, 0, 0);
+  sx.clearRect(0, 0, shadowCv.width, shadowCv.height);
+  sx.setTransform(view.k, 0, 0, view.k, 0, 0);
+  for (const pd of tree.pads) {
+    const c = padCenter(lay, pd);
+    if (!c) continue;
+    const rx = shadeRx(pd), ry = shadeRy(pd);
+    const dx = -ld.x, dy = -ld.y; // shadow falls away from the sun
+    const nx = -dy, ny = dx, k = Math.sqrt(rx * rx * nx * nx + ry * ry * ny * ny) || 1;
+    const ex = rx * rx * nx / k, ey = ry * ry * ny / k; // ellipse edge facing sideways to the light
+    const p1 = { x: c.x + ex, y: c.y + ey }, p2 = { x: c.x - ex, y: c.y - ey };
+    const f1 = { x: p1.x + dx * L, y: p1.y + dy * L }, f2 = { x: p2.x + dx * L, y: p2.y + dy * L };
+    const g = sx.createLinearGradient(c.x, c.y, c.x + dx * L, c.y + dy * L);
+    g.addColorStop(0, 'rgba(34,42,58,1)'); g.addColorStop(0.7, 'rgba(34,42,58,0.55)'); g.addColorStop(1, 'rgba(34,42,58,0)');
+    sx.fillStyle = g;
+    sx.beginPath(); sx.moveTo(p1.x, p1.y); sx.lineTo(f1.x, f1.y); sx.lineTo(f2.x, f2.y); sx.lineTo(p2.x, p2.y); sx.closePath(); sx.fill();
+  }
+  x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalAlpha = 0.2;
+  x.drawImage(shadowCv, 0, 0);
+  x.restore();
+}
+
+function drawShade(x, tree, lay, marks) {
   const sun = sunPos();
   for (const pd of tree.pads) {
-    const light = padLight(tree, lay, pd, sun);
-    if (light >= 1) continue;
-    x.fillStyle = `rgba(36,40,46,${0.42 * (1 - light)})`;
-    padPath(x, padCenter(lay, pd), pd, 0);
-    x.fill();
+    const light = padLight(tree, lay, pd, sun), c = padCenter(lay, pd);
+    if (light < 1) {
+      x.fillStyle = `rgba(36,42,56,${0.38 * (1 - light)})`;
+      padPath(x, c, pd, 0);
+      x.fill();
+    }
+    if (marks) {
+      const lit = light >= 0.5, my = c.y - pd.ry * 1.2 - 12;
+      x.fillStyle = lit ? 'rgba(232,223,202,0.85)' : 'rgba(60,66,78,0.85)';
+      dot(x, c.x, my, 10);
+      x.fillStyle = lit ? '#9a6a35' : C.paper;
+      x.font = `600 12px ${SERIF}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText(lit ? '日' : '陰', c.x, my + 0.5);
+    }
   }
 }
 
 function drawSunRay(x, lay, p, skip) {
-  const sun = sunPos(), lit = sunReaches(G.player, lay, p, skip, sun);
+  const sun = sunPos(), lit = sunReaches(G.player, lay, p, skip, sun), ld = lightDir(sun);
+  const end = { x: p.x + ld.x * SHADOW_LEN, y: p.y + ld.y * SHADOW_LEN };
   x.strokeStyle = lit ? 'rgba(196,130,60,0.55)' : 'rgba(42,38,34,0.3)';
   x.lineWidth = 1.2; x.setLineDash(lit ? [6, 5] : [2, 6]);
-  x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(sun.x, sun.y); x.stroke(); x.setLineDash([]);
+  x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(end.x, end.y); x.stroke(); x.setLineDash([]);
   x.fillStyle = lit ? '#9a6a35' : C.ink; x.globalAlpha = 0.85;
   x.font = `13px ${SERIF}`; x.textAlign = 'left'; x.textBaseline = 'middle';
-  const label = lit ? '日 sunlit' : '陰 shade: grows slowly';
+  const label = lit ? '日 sunlit · full speed' : `陰 shade · ${Math.round(1 / SHADE_GROWTH)}× slower`;
   x.strokeStyle = 'rgba(232,223,202,0.9)'; x.lineWidth = 4; x.lineJoin = 'round';
   x.strokeText(label, p.x + 14, p.y + 18);
   x.fillText(label, p.x + 14, p.y + 18);
@@ -1023,7 +1077,7 @@ function moveAction(p) {
     a.lastX = p.x; a.lastY = p.y;
     const pd = a.pad, ux = vx / d, uy = vy / d;
     a.light = padLight(G.player, layout(G.player), pd);
-    const sunG = 0.08 + 0.92 * a.light; // leaves barely grow in shade
+    const sunG = SHADE_GROWTH + (1 - SHADE_GROWTH) * a.light; // leaves barely grow in shade
     if (a.light < 0.4 && !a.shadeWarned) {
       a.shadeWarned = true;
       toast('In shade: leaves grow slowly. Grow lower clouds first, or wait for the sun to move.', 3.5);
@@ -1333,7 +1387,10 @@ function render() {
   const lay = layout(G.player);
   drawTree(x, G.player, lay);
   for (const i of lay.arr) if (needsWire(i)) drawWire(x, i, 1, 0.75);
-  if (G.state === 'grow') drawShade(x, G.player, lay);
+  if (G.state === 'grow') {
+    drawCastShadows(x, G.player, lay);
+    drawShade(x, G.player, lay, G.tool === 'mist');
+  }
 
   if (G.state === 'memorise') {
     const alpha = G.memoT < MEMO_TIME ? 1 : 1 - (G.memoT - MEMO_TIME) / FADE_TIME;
