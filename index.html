@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>盆栽 · Bonsai from Memory</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="seal">盆<br>栽</div>
+    <div class="titles">
+      <h1>Bonsai from Memory</h1>
+      <p id="status">Study the shape. Grow it again.</p>
+    </div>
+    <div class="meta"><span id="levelLabel"></span></div>
+  </header>
+
+  <main>
+    <div id="stage">
+      <canvas id="c"></canvas>
+      <button id="readyBtn" hidden>I have it memorised</button>
+      <div id="overlay">
+        <div class="card" id="titleCard">
+          <div class="seal big">盆<br>栽</div>
+          <h2>Bonsai from Memory</h2>
+          <p>A tree is shown for as long as a stick of incense burns, ten seconds. Then it fades. Grow it again from memory.</p>
+          <ul class="howto">
+            <li><span class="k">伸</span><span><b>Grow</b>: press on a branch and hold. The shoot reaches toward your brush. Shoots near the top grow faster.</span></li>
+            <li><span class="k">曲</span><span><b>Twist</b>: press on a branch, then draw circles to wind copper wire. Clockwise bends it clockwise.</span></li>
+            <li><span class="k">葉</span><span><b>Leaves</b>: scrub back and forth near a branch to mist it. Side-to-side makes leaves wide, up-and-down makes them full.</span></li>
+            <li><span class="k">切</span><span><b>Prune</b>: slash across a branch or leaf cloud to cut it.</span></li>
+          </ul>
+          <button id="startBtn" class="primary">Begin · 始</button>
+        </div>
+      </div>
+    </div>
+
+    <aside id="side" class="locked">
+      <div id="toolPanel">
+        <div class="tools">
+          <button class="tool active" data-tool="grow"><kbd>1</kbd><span class="k">伸</span><span class="l">Grow</span></button>
+          <button class="tool" data-tool="wire"><kbd>2</kbd><span class="k">曲</span><span class="l">Twist</span></button>
+          <button class="tool" data-tool="mist"><kbd>3</kbd><span class="k">葉</span><span class="l">Leaves</span></button>
+          <button class="tool" data-tool="cut"><kbd>4</kbd><span class="k">切</span><span class="l">Prune</span></button>
+        </div>
+        <div class="actions">
+          <button id="undoBtn"><span class="k">戻</span>Undo<kbd>Z</kbd></button>
+          <button id="peekBtn"><span class="k">覗</span>Peek <small id="peekCount"></small><kbd>P</kbd></button>
+          <button id="presentBtn" class="primary"><span class="k">献</span>Present tree</button>
+        </div>
+      </div>
+
+      <div id="resultPanel" hidden>
+        <div class="stamp" id="gradeStamp">匠</div>
+        <div class="score"><span id="scoreNum">0</span><small>%</small></div>
+        <div class="grade" id="gradeName"></div>
+        <p class="verdict" id="gradeText"></p>
+        <dl>
+          <dt>Branches</dt><dd id="woodPct"></dd>
+          <dt>Leaves</dt><dd id="leafPct"></dd>
+          <dt>Peeks</dt><dd id="peekPct"></dd>
+        </dl>
+        <p class="legend"><i></i>The tree you memorised</p>
+        <p class="style" id="styleName"></p>
+        <button id="nextBtn" class="primary">Next tree · 次</button>
+        <button id="retryBtn">Try this tree again</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer id="hint"></footer>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
