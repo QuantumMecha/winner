@@ -1500,8 +1500,14 @@ function render() {
 }
 
 function resize() {
-  const st = $('#stage').getBoundingClientRect();
-  const k = Math.max(0.2, Math.min((st.width - 24) / W, (st.height - 24) / H));
+  const st = $('#stage').getBoundingClientRect(), frame = canvas.clientLeft * 2;
+  let availH = st.height;
+  if (matchMedia('(max-width: 820px)').matches) {
+    // phones: the stage is as tall as the canvas, so fit to the space left over instead
+    const others = $('header').offsetHeight + $('#side').offsetHeight + $('footer').offsetHeight;
+    availH = window.innerHeight - others - 20;
+  }
+  const k = Math.max(0.2, Math.min((st.width - frame) / W, (availH - frame) / H));
   const dpr = window.devicePixelRatio || 1;
   canvas.style.width = W * k + 'px';
   canvas.style.height = H * k + 'px';
@@ -1511,7 +1517,9 @@ function resize() {
   render(); // resizing clears the canvas; redraw now rather than next frame
 }
 window.addEventListener('resize', resize);
-new ResizeObserver(resize).observe($('#stage'));
+const ro = new ResizeObserver(resize);
+ro.observe($('#stage'));
+ro.observe($('#side'));
 resize();
 
 let last = performance.now();
