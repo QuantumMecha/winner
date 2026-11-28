@@ -943,6 +943,7 @@ function newRound(sameTarget) {
   $('#resultPanel').hidden = true;
   $('#toolPanel').hidden = false;
   $('#side').classList.add('locked');
+  $('#side').classList.remove('intro');
   $('#levelLabel').textContent = `Tree ${G.level}`;
   $('#status').textContent = 'Memorise the shape before the incense burns out.';
   $('#hint').innerHTML = 'Look closely: the trunk’s lean, where each branch leaves it, the size of every leaf cloud, and which branches are wrapped in <b>copper wire</b> (those were bent down with Twist).';
